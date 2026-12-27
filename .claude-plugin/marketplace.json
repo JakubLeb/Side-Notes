@@ -1,0 +1,14 @@
+{
+  "name": "jakubleb",
+  "description": "Plugins for Claude by JakubLeb",
+  "owner": {
+    "name": "JakubLeb"
+  },
+  "plugins": [
+    {
+      "name": "side-notes",
+      "source": "./",
+      "description": "A notepad beside the chat: write while Claude works, tick off tasks, keep a note for every conversation, one project or only this chat, and send it in one click."
+    }
+  ]
+}
