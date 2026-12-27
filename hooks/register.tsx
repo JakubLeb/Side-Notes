@@ -9,7 +9,7 @@ import { DELETED, LEASE_MS, MAX_BYTES, OFF, TYPING_MS, copyId, decide, digest, i
 import type { Files, Synced } from './sync'
 
 const PANE = 'side-notes'
-const VERSION = '1.4.3' // as in plugin.json
+const VERSION = '1.4.4' // the manifest has it too
 const ISSUES = 'https://github.com/JakubLeb/Side-Notes/issues/new'
 const notes = atom({ plugin: 'side-notes', key: 'notes' } as const, [], { shape: 'notes-4' })
 // The deleted ones, newest first.
@@ -206,7 +206,7 @@ async function syncedOf($: EngineInterface) {
 }
 
 // What was read, by path: read again once its time or size is another.
-const seen = new Map<string, { mark: string; text: string }>()
+const seen = new Map<string, { stamp: string; text: string }>()
 
 /** One round, unless another conversation is at it. Rejects where the folder can't be read. */
 export async function round($: EngineInterface, folder: string): Promise<void> {
@@ -232,14 +232,14 @@ async function exchange($: EngineInterface, folder: string, now: number) {
   const text = async (dir: string, file: File) => {
     if (file.size === 0 || file.size > MAX_BYTES) return undefined
     const path = `${dir}/${file.name}`
-    const mark = `${file.mtimeMs} ${file.size}`
-    const known = seen.get(path)
-    if (known?.mark === mark) return known.text
+    const stamp = `${file.mtimeMs} ${file.size}`
+    const was = seen.get(path)
+    if (was?.stamp === stamp) return was.text
     const got = await $.fs.read(path).catch(() => undefined)
     if (got === undefined) return undefined
-    const read = got === '\n' ? '' : clean(got)
-    seen.set(path, { mark, text: read })
-    return read
+    const cleaned = got === '\n' ? '' : clean(got)
+    seen.set(path, { stamp, text: cleaned })
+    return cleaned
   }
   // In one step: another conversation or the cloud app must not read half of it.
   const write = async (dir: string, id: string, value: string | null, isThere: boolean) => {
@@ -509,7 +509,7 @@ async function translate($: EngineInterface, typed: string) {
 }
 
 // The project's folder; a worktree's is its repository's.
-async function folder($: EngineInterface) {
+async function projectOf($: EngineInterface) {
   const root = (await $.session.repo().catch(() => null))?.root ?? (await $.session.root())
   return platform === 'windows' ? root.replace(/\\/g, '/').toLowerCase() : root
 }
@@ -539,10 +539,10 @@ async function load($: EngineInterface) {
       gone.push({ id, title, goneAt })
       continue
     }
-    const place = await $.store.get(only(id))
-    if (place && place !== here) project ??= await folder($)
-    if (place && place !== here && place !== project) continue
-    list.push({ id, title, scope: !place ? 'everywhere' : place === here ? 'here' : 'project', isPinned, color })
+    const kept = await $.store.get(only(id))
+    if (kept && kept !== here) project ??= await projectOf($)
+    if (kept && kept !== here && kept !== project) continue
+    list.push({ id, title, scope: !kept ? 'everywhere' : kept === here ? 'here' : 'project', isPinned, color })
   }
   await update($, trash, () => gone.sort((a, b) => b.goneAt - a.goneAt).map(({ id, title }) => ({ id, title })))
   // One empty note is no note yet.
@@ -559,7 +559,7 @@ async function load($: EngineInterface) {
 // once that is gone; list those somewhere if anyone misses one.
 async function place($: EngineInterface, id: string, scope: Scope) {
   if (scope === 'everywhere') await $.store.delete(only(id))
-  else if (!(await put($, only(id), scope === 'here' ? await $.session.id() : await folder($)))) return
+  else if (!(await put($, only(id), scope === 'here' ? await $.session.id() : await projectOf($)))) return
   await update($, notes, list => list.map(n => (n.id === id ? { ...n, scope } : n)))
   $.ui.toast(t(SCOPES[scope].told))
 }
@@ -639,7 +639,7 @@ async function clipboard($: EngineInterface) {
   }
   if (platform === 'windows' && isText(await $.process.run(['C:/Program Files/Git/usr/bin/cat.exe', '/dev/clipboard'], { cwd: '/', env: { LC_ALL: 'en_US.UTF-8' }, timeoutMs: 10_000 }).catch(() => null))) return last!
   if (platform === 'windows' || platform === 'wsl')
-    isText(await $.process.run(['powershell.exe', '-NoProfile', '-Command', '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);[Console]::Out.Write((Get-Clipboard -Raw))'], { cwd: '/', timeoutMs: 10_000 }).catch(() => null))
+    isText(await $.process.run(['powershell.exe', '-NoProfile', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8;[Console]::Out.Write((Get-Clipboard -Raw))'], { cwd: '/', timeoutMs: 10_000 }).catch(() => null))
   else if (platform === 'macos') isText(await $.process.run(['/usr/bin/pbpaste'], { cwd: '/', env: { LC_ALL: 'en_US.UTF-8' }, timeoutMs: 10_000 }).catch(() => null))
   else if (!isText(await $.process.run(['wl-paste', '--no-newline', '--type', 'text'], { cwd: '/', timeoutMs: 10_000 }).catch(() => null)))
     isText(await $.process.run(['xclip', '-selection', 'clipboard', '-o'], { cwd: '/', timeoutMs: 10_000 }).catch(() => null))
