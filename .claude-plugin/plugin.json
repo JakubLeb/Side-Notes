@@ -1,13 +1,15 @@
 {
   "name": "side-notes",
   "displayName": "Side Notes",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "A notepad beside the chat: write while Claude works, tick off tasks, keep a note for every conversation, one project or only this chat, and send it in one click.",
   "author": {
     "name": "JakubLeb"
   },
   "homepage": "https://github.com/JakubLeb/Side-Notes",
   "repository": "https://github.com/JakubLeb/Side-Notes",
+  "supportUrl": "https://github.com/JakubLeb/Side-Notes/issues",
+  "privacyPolicyUrl": "https://github.com/JakubLeb/Side-Notes#privacy",
   "license": "MIT",
   "icon": "./icon.png",
   "keywords": [

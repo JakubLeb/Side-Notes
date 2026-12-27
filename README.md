@@ -74,13 +74,16 @@ English, Deutsch, Español, Français, Italiano, Polski, Português and Укра
 
 For any other language Claude can translate the pane's buttons and labels: the pane offers it when your system uses that language, or type its name under Options > Language. This happens once, only when you ask for it, and is then kept on your computer. The name you type is looked up in your system's list of languages, and Claude gets the name from that list, never the text you typed.
 
-## What it runs, sends and stores
+## Privacy
+
+The author of the plugin receives nothing: no notes, no usage data, no error reports, unless you write an issue on GitHub yourself. Your notes stay until you delete them, and for 30 days more in the trash. This is everything the plugin runs, sends and stores:
 
 - **Stored on your computer**, in the plugin's own storage in your Claude folder: your notes, your options, the translations you asked for, for each **Only here** note the ID of its conversation, and for each **Project** note the path of the project's folder. Deleted notes stay there until they leave the trash. Whether the pane was open is kept with the conversation. The plugin has no server and makes no network requests of its own.
 - **Sync**, if you turn it on, writes your Global notes, those in the trash too, as plain text files into the `Side Notes` folder you chose, and reads and removes note files only there. Your cloud app uploads them under its own terms, and anyone with access to that folder can read them. To offer you a folder, the plugin checks whether the usual ones (OneDrive, Dropbox, Google Drive, iCloud) exist when you open this option.
 - **Send to chat** submits the text of the open note, or the selected part of it, as your message.
 - **Paste** (Ctrl+V or ⌘V in a note) starts a small program that reads the clipboard, because a pane cannot read it by itself. On Windows this is `cat.exe` from Git for Windows and, if that is missing or finds no text, Windows PowerShell (`Get-Clipboard`). On macOS it is `pbpaste`, on Linux `wl-paste` and, if that finds no text, `xclip`. The clipboard is read only when you paste.
 - **Translate** sends the pane's button and label texts, and the name of the language, to a small Claude model (Haiku), which counts toward your usage. Your notes are not part of it. Unless you ask for a translation, the plugin never calls a model.
+- **Report a problem** is a link to GitHub that opens in your browser. The text already in it is described under [If something goes wrong](#if-something-goes-wrong), and it reaches GitHub in that link when you open it. **Copy report** only puts the same text on your clipboard.
 - **The right-click menu:** when you right-click selected text or code in the chat, the app gives that text to the plugin, so it can offer **Add to notes**. The plugin keeps it only if you choose that.
 - **Conversations:** apart from that, the plugin does not read your messages, your project's files or Claude's replies. It notices when Claude is stopped, when it starts or finishes working, and when you switch or clear a conversation. The app can lose track of an open pane at those moments, so the plugin asks for its own pane again, for a few seconds after a stop. It never reopens a pane you closed.
 
@@ -92,7 +95,7 @@ For any other language Claude can translate the pane's buttons and labels: the p
 - **A note is missing:** a note set to **Only here** appears only in the conversation where you chose that, one set to **Project** only in that project's folder. Look in the trash too. `/clear` starts a new conversation, so the note stays with the old one.
 - **"Could not save":** all notes together can take up to 4 MB. Delete some old ones and empty the trash; what you just wrote is saved as soon as there is room, if you keep the conversation open. One note holds up to 40,000 characters.
 - **"Could not sync":** the folder is not there right now, for example because the cloud app is not running. Your notes stay, and syncing goes on once the folder is back.
-- **Something else is wrong:** press **Report a problem** in Help. It opens a new issue on GitHub in your browser with a short text already in it, and nothing is sent until you submit it there. You need a GitHub account, and issues are public. Without the browser, use **Copy report**, or type `/side-notes report` if the pane stays empty. The text has the plugin's version, your system, your options, how many notes there are and the last error. It has nothing from your notes.
+- **Something else is wrong:** press **Report a problem** in Help. It opens a new issue on GitHub in your browser with a short text already in it, and nothing is published until you submit it there. You need a GitHub account, and issues are public. Without the browser, use **Copy report**, or type `/side-notes report` if the pane stays empty. The text has the plugin's version, your system, your options, how many notes there are and the last error. It has nothing from your notes.
 - **The pane disappeared:** type `/side-notes` again. The notes are still there.
 
 ## Development

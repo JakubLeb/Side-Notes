@@ -8,7 +8,7 @@ import type { Key, Texts } from './texts'
 import { copyId, digest, round, syncedOf } from './sync'
 
 const PANE = 'side-notes'
-const VERSION = '1.4.1' // as in plugin.json
+const VERSION = '1.4.2' // as in plugin.json
 const ISSUES = 'https://github.com/JakubLeb/Side-Notes/issues/new'
 const notes = atom({ plugin: 'side-notes', key: 'notes' } as const, [], { shape: 'notes-3' })
 // The deleted ones, newest first.
