@@ -3,7 +3,7 @@
 // `folder`: where the global notes are kept as files too.
 export type Look = { size: 'small' | 'normal' | 'large' | 'huge'; isLoose: boolean; color: string; lang?: string; isPlain?: boolean; folder?: string }
 // `here`: one conversation, `project`: all of one folder.
-export type Scope = 'global' | 'project' | 'here'
+export type Scope = 'everywhere' | 'project' | 'here'
 export type NoteRow = { id: string; title: string; scope: Scope; isPinned: boolean; color: string }
 
 declare module 'claude-code' {

@@ -5,12 +5,13 @@ import type { Look, NoteRow, Scope } from '../types'
 import { MAX_CHARS, clean } from './editor'
 import { NAMES, builtIn, first, foreign, homeless, languageOf, isComposed, isUntouched, named, parse, request, speak, spoken, t } from './texts'
 import type { Key, Texts } from './texts'
-import { copyId, digest, round, syncedOf } from './sync'
+import { DELETED, LEASE_MS, MAX_BYTES, OFF, TYPING_MS, copyId, decide, digest, inside } from './sync'
+import type { Files, Synced } from './sync'
 
 const PANE = 'side-notes'
-const VERSION = '1.4.2' // as in plugin.json
+const VERSION = '1.4.3' // as in plugin.json
 const ISSUES = 'https://github.com/JakubLeb/Side-Notes/issues/new'
-const notes = atom({ plugin: 'side-notes', key: 'notes' } as const, [], { shape: 'notes-3' })
+const notes = atom({ plugin: 'side-notes', key: 'notes' } as const, [], { shape: 'notes-4' })
 // The deleted ones, newest first.
 const trash = atom({ plugin: 'side-notes', key: 'trash' } as const, [], { shape: 'trash-1' })
 // What is typed over the list of notes.
@@ -91,10 +92,10 @@ const PINNED = icon(PIN_SHAPE, 'currentColor')
 
 // Where a note appears, and where a press on that button takes it next.
 const SCOPES = {
-  global: { label: 'Global', icon: GLOBE, next: 'project', told: 'This note now appears in every conversation.' },
-  project: { label: 'Project', icon: FOLDER, next: 'here', told: 'This note now appears in every conversation in this project.' },
-  here: { label: 'Only here', icon: BUBBLE, next: 'global', told: 'This note now appears only in this conversation.' },
-} as const satisfies Record<Scope, { label: Key; icon: string; next: Scope; told: Key }>
+  everywhere: { label: 'Global', icon: GLOBE, after: 'project', told: 'This note now appears in every conversation.' },
+  project: { label: 'Project', icon: FOLDER, after: 'here', told: 'This note now appears in every conversation in this project.' },
+  here: { label: 'Only here', icon: BUBBLE, after: 'everywhere', told: 'This note now appears only in this conversation.' },
+} as const satisfies Record<Scope, { label: Key; icon: string; after: Scope; told: Key }>
 
 const slot = (id: string) => `note:${id}`
 // The one conversation a note is for, or the one project: an id or a folder. A note
@@ -102,7 +103,9 @@ const slot = (id: string) => `note:${id}`
 const only = (id: string) => `only:${id}`
 type About = { goneAt?: number; isPinned?: boolean; color?: string }
 const about = (id: string) => `about:${id}`
-const aboutOf = async ($: EngineInterface, id: string) => ((await $.store.get(about(id))) ?? {}) as About
+async function aboutOf($: EngineInterface, id: string) {
+  return ((await $.store.get(about(id))) ?? {}) as About
+}
 const bare = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ł/g, 'l')
 const titleOf = (text: string) => {
   // Without the marks of a list, a task, a heading and bold text.
@@ -111,12 +114,12 @@ const titleOf = (text: string) => {
 }
 // What the store had no room for: kept here until there is some.
 const unsaved = new Map<string, string>()
-const textOf = async ($: EngineInterface, id: string) => {
+async function textOf($: EngineInterface, id: string) {
   const held = unsaved.get(id) ?? (await $.store.get(slot(id)))
   return typeof held === 'string' ? held : ''
 }
 
-const put = async ($: EngineInterface, key: string, value: unknown, isTold = true) => {
+async function put($: EngineInterface, key: string, value: unknown, isTold = true) {
   try {
     await $.store.set(key, value as never)
     return true
@@ -138,14 +141,14 @@ let last = { id: '', text: '' }
 let typedAt = 0
 
 /** What the text about to be saved never saw becomes a note of its own. */
-const keepBoth = async ($: EngineInterface, id: string, text: string) => {
+async function keepBoth($: EngineInterface, id: string, text: string) {
   const other = copyId(id, text)
   if (!(await put($, slot(other), text))) return
-  await update($, notes, list => (list.some(n => n.id === other) ? list : [...list, { id: other, title: titleOf(text), scope: 'global' as const, isPinned: false, color: 'text' }]))
+  await update($, notes, list => (list.some(n => n.id === other) ? list : [...list, { id: other, title: titleOf(text), scope: 'everywhere' as const, isPinned: false, color: 'text' }]))
   $.ui.toast(t('Changed in two places: both versions are kept.'))
 }
 
-const save = async ($: EngineInterface, id: string, text: string) => {
+async function save($: EngineInterface, id: string, text: string) {
   // A late post of a note just deleted must not bring it back.
   if (!(await read($, notes)).some(n => n.id === id)) return
   // A drag over the text posts it at every letter.
@@ -167,7 +170,7 @@ const save = async ($: EngineInterface, id: string, text: string) => {
   else unsaved.set(id, text)
 }
 
-const retitle = async ($: EngineInterface, id: string) => {
+async function retitle($: EngineInterface, id: string) {
   const title = titleOf(await textOf($, id))
   if ((await read($, notes)).every(n => n.id !== id || n.title === title)) return
   await update($, notes, list => list.map(n => (n.id === id ? { ...n, title } : n)))
@@ -175,7 +178,7 @@ const retitle = async ($: EngineInterface, id: string) => {
 
 let fault = 'none'
 /** For whoever mends the plugin, so in English: nothing a person wrote is in it. */
-const report = async ($: EngineInterface) => {
+async function report($: EngineInterface) {
   const { size, isLoose, isPlain, lang } = await read($, look)
   return [
     `Side Notes ${VERSION} on ${platform}`,
@@ -189,12 +192,160 @@ const report = async ($: EngineInterface) => {
 /** A new report on GitHub, filled in; the person reads it there and sends it. An address holds 2048 characters. */
 const issue = (what: string) => `${ISSUES}?body=${encodeURIComponent(`What happened:\n\n\n---\n${[...what].slice(0, 600).join('')}`).slice(0, 1900).replace(/%[^%]{0,1}$/, '')}`
 
-const mark = async ($: EngineInterface, id: string, change: About, isTold = true) =>
-  put($, about(id), { ...(await aboutOf($, id)), ...change }, isTold)
+async function mark($: EngineInterface, id: string, change: About, isTold = true) {
+  return put($, about(id), { ...(await aboutOf($, id)), ...change }, isTold)
+}
 
 /** On the note's row in the list. */
-const label = async ($: EngineInterface, id: string, change: { isPinned: boolean } | { color: string }) => {
+async function label($: EngineInterface, id: string, change: { isPinned: boolean } | { color: string }) {
   if (await mark($, id, change)) await update($, notes, list => list.map(n => (n.id === id ? { ...n, ...change } : n)))
+}
+
+async function syncedOf($: EngineInterface) {
+  return (await $.store.get('synced')) as Synced | undefined
+}
+
+// What was read, by path: read again once its time or size is another.
+const seen = new Map<string, { mark: string; text: string }>()
+
+/** One round, unless another conversation is at it. Rejects where the folder can't be read. */
+export async function round($: EngineInterface, folder: string): Promise<void> {
+  const now = await $.clock.now()
+  const lease = await $.store.get('lease', { isVersioned: true })
+  const until = Number(lease.value ?? 0)
+  if (until > now && until <= now + LEASE_MS) return
+  if (!(await $.store.set('lease', now + LEASE_MS, { ifVersion: lease.version })).isSet) return
+  try {
+    await exchange($, folder, now)
+  } finally {
+    await $.store.set('lease', 0)
+  }
+}
+
+async function exchange($: EngineInterface, folder: string, now: number) {
+  // Not made: a drive that is off or a cloud app that is gone must not pass for an empty one.
+  if ((await $.fs.stat(folder)).kind !== 'dir') throw new Error('ENOTDIR')
+  const root = inside(folder)
+  const list = async (dir: string) => ((await $.fs.exists(dir)) ? (await $.fs.list(dir)).filter(f => f.kind === 'file') : [])
+  type File = Awaited<ReturnType<typeof list>>[number]
+  // Undefined: not all there yet, or not a note.
+  const text = async (dir: string, file: File) => {
+    if (file.size === 0 || file.size > MAX_BYTES) return undefined
+    const path = `${dir}/${file.name}`
+    const mark = `${file.mtimeMs} ${file.size}`
+    const known = seen.get(path)
+    if (known?.mark === mark) return known.text
+    const got = await $.fs.read(path).catch(() => undefined)
+    if (got === undefined) return undefined
+    const read = got === '\n' ? '' : clean(got)
+    seen.set(path, { mark, text: read })
+    return read
+  }
+  // In one step: another conversation or the cloud app must not read half of it.
+  const write = async (dir: string, id: string, value: string | null, isThere: boolean) => {
+    if (value === null) return isThere ? $.fs.remove(`${dir}/${id}.md`) : undefined
+    await $.fs.write(`${dir}/${id}.tmp`, value || '\n')
+    await $.fs.rename(`${dir}/${id}.tmp`, `${dir}/${id}.md`)
+  }
+
+  const old = await syncedOf($)
+  const state: Synced = { folder, base: old?.folder === folder ? { ...old.base } : {}, changes: old?.changes ?? 0 }
+  const before = JSON.stringify(state)
+
+  const files = new Map<string, Files>()
+  // Of these there is a file, and no telling what is in it.
+  const unread = new Set<string>()
+  const note = (id: string) => files.get(id) ?? files.set(id, {}).get(id)!
+  const all = await list(root)
+  for (const f of all) {
+    const id = /^(\d{1,40})\.md$/.exec(f.name)?.[1]
+    if (!id) continue
+    const got = await text(root, f)
+    if (got === undefined) unread.add(id)
+    else note(id).live = got
+  }
+  for (const f of await list(`${root}/${DELETED}`)) {
+    const id = /^(\d{1,40})\.md$/.exec(f.name)?.[1]
+    if (!id) continue
+    const got = await text(`${root}/${DELETED}`, f)
+    if (got === undefined) unread.add(id)
+    else note(id).deleted = got
+  }
+  // `<id>-LAPTOP.md`, `<id> (1).md`: the cloud app's own second version of one.
+  for (const f of all) {
+    const id = /^(\d{1,40})[^\d.].*\.md$/.exec(f.name)?.[1]
+    const got = id && (await text(root, f))
+    if (!id || got === undefined) continue
+    if (got === files.get(id)?.live) await $.fs.remove(`${root}/${f.name}`)
+    else {
+      const other = copyId(id, got)
+      await $.fs.rename(`${root}/${f.name}`, `${root}/${other}.md`)
+      note(other).live = got
+    }
+  }
+
+  const ids = new Set([...files.keys(), ...Object.keys(state.base)])
+  for (const key of await $.store.keys()) if (key.startsWith('note:')) ids.add(key.slice(5))
+  const typed = (await $.store.get('typed')) as { id: string; at: number } | undefined
+  let isNew = false
+  // One file that can't be written holds up no other note.
+  let failed: unknown
+  const settle = async (id: string) => {
+    if (unread.has(id)) return
+    const held = async () => (await $.store.get(`note:${id}`)) as string | undefined
+    const own = await held()
+    if (own !== undefined && (await $.store.get(`only:${id}`))) {
+      if (state.base[id]) state.base[id] = OFF
+      return
+    }
+    const about = ((await $.store.get(`about:${id}`)) ?? {}) as { goneAt?: number }
+    if (own !== undefined && !state.base[id] && isUntouched(own)) return
+    const has = files.get(id) ?? {}
+    const plan = decide(own === undefined ? undefined : { text: own, isGone: !!about.goneAt }, has, state.base[id])
+
+    if (plan.keep || plan.erase) {
+      // Not under someone's hands; the next round has it again.
+      if (typed?.id === id && now - typed.at < TYPING_MS) return
+      if ((await held()) !== own) return
+    }
+    if (plan.copy !== undefined) {
+      // First, and if there is no room, the file stays as it is.
+      const slot = `note:${copyId(id, plan.copy)}`
+      if ((await $.store.get(slot)) === undefined) {
+        await $.store.set(slot, plan.copy)
+        state.changes += 1
+      }
+    }
+    if (plan.keep) {
+      await $.store.set(`note:${id}`, plan.keep.text)
+      if (plan.keep.isGone !== !!about.goneAt) await $.store.set(`about:${id}`, { ...about, goneAt: plan.keep.isGone ? now : 0 })
+      isNew ||= own === undefined
+      state.changes += 1
+    }
+    if (plan.erase) {
+      for (const key of ['note', 'about']) await $.store.delete(`${key}:${id}`)
+      state.changes += 1
+    }
+    // What is added goes before what is removed.
+    const steps = [[`${root}/${DELETED}`, plan.deleted, has.deleted], [root, plan.live, has.live]] as const
+    for (const [dir, value, was] of [...steps].sort((a, b) => Number(a[1] === null) - Number(b[1] === null)))
+      if (value !== undefined) await write(dir, id, value, was !== undefined)
+    if (plan.base === null) delete state.base[id]
+    else if (plan.base) state.base[id] = plan.base
+  }
+  try {
+    for (const id of ids) await settle(id).catch(e => (failed = e))
+    // A new computer's own first note, still as it came, once there are others.
+    if (isNew)
+      for (const key of await $.store.keys()) {
+        const id = key.slice(5)
+        const own = key.startsWith('note:') && !state.base[id] && (await $.store.get(key))
+        if (typeof own === 'string' && own.trim() && isUntouched(own)) await $.store.delete(key)
+      }
+  } finally {
+    if (JSON.stringify(state) !== before || !old) await $.store.set('synced', state)
+  }
+  if (failed) throw failed
 }
 
 let syncFault = ''
@@ -203,7 +354,7 @@ let isSyncing = false
 let changes = -1
 // The open note's text came from another computer: `from` is the one it replaces.
 let pulled: { n: number; from: string } | undefined
-const sync = async ($: EngineInterface) => {
+async function sync($: EngineInterface) {
   const { folder } = await read($, look)
   if (!folder || isSyncing) return
   isSyncing = true
@@ -230,7 +381,7 @@ const sync = async ($: EngineInterface) => {
   } else if (before !== `${syncFault}${Math.floor(syncedAt / 60_000)}` && (await read($, card)) === 'sync') $.ui.invalidate('ui.render')
 }
 let isTicking = false
-const tick = ($: EngineInterface) => {
+function tick($: EngineInterface) {
   if (isTicking) return
   isTicking = true
   $.clock.every(SYNC_MS, async () => {
@@ -238,26 +389,19 @@ const tick = ($: EngineInterface) => {
   })
 }
 
-// Where the known cloud apps keep their folder.
-const clouds = async ($: EngineInterface) => {
-  const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
-  const all = [
-    await $.env.get('OneDrive'),
-    await $.env.get('OneDriveConsumer'),
-    await $.env.get('OneDriveCommercial'),
-    ...(home ? ['OneDrive', 'Dropbox', 'Google Drive', 'iCloudDrive', 'Library/Mobile Documents/com~apple~CloudDocs'].map(name => `${home}/${name}`) : []),
-  ]
-  const there = new Map<string, string>()
-  for (const path of all) {
-    const key = path?.replace(/\\/g, '/').toLowerCase()
-    if (path && !there.has(key!) && (await $.fs.exists(path).catch(() => false))) there.set(key!, path)
-  }
-  return [...there.values()]
+// Where the known cloud apps keep their folder, as `OneDrive - Company` too.
+async function clouds($: EngineInterface) {
+  const home = ((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')))?.replace(/\\/g, '/')
+  if (!home) return []
+  const names = (await $.fs.list(home).catch(() => [])).filter(f => f.kind !== 'file').map(f => f.name)
+  const all = names.filter(name => /^(?:OneDrive|Dropbox|Google Drive|iCloudDrive)(?: .+)?$/.test(name)).map(name => `${home}/${name}`)
+  const icloud = `${home}/Library/Mobile Documents/com~apple~CloudDocs`
+  return (await $.fs.exists(icloud).catch(() => false)) ? [...all, icloud] : all
 }
 let offered: string[] = []
 const nameOf = (path: string) => (path.endsWith('com~apple~CloudDocs') ? 'iCloud Drive' : path.split(/[\\/]/).filter(Boolean).at(-1)!)
 
-const connect = async ($: EngineInterface, typed: string) => {
+async function connect($: EngineInterface, typed: string) {
   // As Windows copies a path: in quotes.
   const path = typed.trim().replace(/^(["'])(.*)\1$/, '$2').trim()
   if (!path) return
@@ -270,33 +414,31 @@ const connect = async ($: EngineInterface, typed: string) => {
   $.ui.toast(t(syncFault ? 'Could not sync. Is the folder still there?' : 'Syncing is on.'))
 }
 
-const disconnect = async ($: EngineInterface) => {
+async function disconnect($: EngineInterface) {
   await restyle($, { folder: undefined })
   $.ui.toast(t('Syncing is off. The files stay in the folder.'))
 }
 
 // What is selected in the open note.
 let picked: { id: string; from: number; to: number } | undefined
-const pick = ($: EngineInterface, now: typeof picked) => {
+function pick($: EngineInterface, now: typeof picked) {
   const isNews = !now !== !picked
   picked = now
   if (isNews) $.ui.invalidate('ui.render')
 }
 
-const send = async ($: EngineInterface) => {
+async function send($: EngineInterface) {
   const id = await read($, open)
   await retitle($, id)
   const all = await textOf($, id)
   const text = (picked?.id === id ? all.slice(picked.from, picked.to) : all).trim()
   if (!text) return $.ui.toast(t('The note is empty.'))
   // Resolves once the chat is idle, which may take a while: not awaited.
-  void $.prompt
-    .submit({ text, asUser: true, consent: t('“Send to chat” was pressed') })
-    .catch(() => $.ui.toast(t('The note could not be sent.')))
+  void $.prompt.submit({ text, asUser: true, consent: t('“Send to chat” was pressed') }).catch(() => $.ui.toast(t('The note could not be sent.')))
   $.ui.toast(t('Sent. If Claude is working, the note waits its turn.'))
 }
 
-const show = async ($: EngineInterface, id: string) => {
+async function show($: EngineInterface, id: string) {
   await retitle($, await read($, open))
   await update($, open, () => id)
   await update($, deleting, () => '')
@@ -305,24 +447,24 @@ const show = async ($: EngineInterface, id: string) => {
   void $.ui.focus({ requestId: PANE, key: `page:${id}` }).catch(() => undefined)
 }
 
-const add = async ($: EngineInterface) => {
+async function add($: EngineInterface) {
   // One empty note is enough.
   for (const n of await read($, notes)) if (!(await textOf($, n.id)).trim()) return show($, n.id)
   const id = String(await $.clock.now())
   // Where there are no notes: a title, the caret under it.
   const text = (await read($, notes)).length === 0 ? first() : ''
   if (!(await put($, slot(id), text))) return
-  await update($, notes, list => [...list, { id, title: titleOf(text), scope: 'global' as const, isPinned: false, color: 'text' }])
+  await update($, notes, list => [...list, { id, title: titleOf(text), scope: 'everywhere' as const, isPinned: false, color: 'text' }])
   await show($, id)
 }
 
-const restyle = async ($: EngineInterface, change: Partial<Look>) => {
+async function restyle($: EngineInterface, change: Partial<Look>) {
   await update($, look, l => ({ ...l, ...change }))
   await put($, 'look', await read($, look))
 }
 
 let platform = 'unknown'
-const listen = async ($: EngineInterface) => {
+async function listen($: EngineInterface) {
   platform = (await $.session.info()).platform ?? 'unknown'
   const style = { ...LOOK, ...((await $.store.get('look')) as Partial<Look> | undefined) }
   const texts = ((style.lang && (await $.store.get(`texts:${style.lang}`))) || {}) as Texts
@@ -332,7 +474,7 @@ const listen = async ($: EngineInterface) => {
   if (style.folder) tick($)
 }
 
-const talk = async ($: EngineInterface, lang: string) => {
+async function talk($: EngineInterface, lang: string) {
   await restyle($, { lang })
   await update($, card, is => (is === 'language' ? 'options' : is))
   await load($)
@@ -341,7 +483,7 @@ const talk = async ($: EngineInterface, lang: string) => {
 
 let isTranslating = false
 /** Into any language, by the model: once, on a press, the note stays out of it. */
-const translate = async ($: EngineInterface, typed: string) => {
+async function translate($: EngineInterface, typed: string) {
   const name = typed.trim().toLowerCase()
   if (!name || isTranslating) return
   const found = languageOf(name)
@@ -367,17 +509,17 @@ const translate = async ($: EngineInterface, typed: string) => {
 }
 
 // The project's folder; a worktree's is its repository's.
-const folder = async ($: EngineInterface) => {
+async function folder($: EngineInterface) {
   const root = (await $.session.repo().catch(() => null))?.root ?? (await $.session.root())
   return platform === 'windows' ? root.replace(/\\/g, '/').toLowerCase() : root
 }
 
-const erase = async ($: EngineInterface, id: string) => {
+async function erase($: EngineInterface, id: string) {
   for (const key of [slot, only, about]) await $.store.delete(key(id))
   unsaved.delete(id)
 }
 
-const load = async ($: EngineInterface) => {
+async function load($: EngineInterface) {
   await listen($)
   const list: NoteRow[] = []
   const gone: { id: string; title: string; goneAt: number }[] = []
@@ -400,7 +542,7 @@ const load = async ($: EngineInterface) => {
     const place = await $.store.get(only(id))
     if (place && place !== here) project ??= await folder($)
     if (place && place !== here && place !== project) continue
-    list.push({ id, title, scope: !place ? 'global' : place === here ? 'here' : 'project', isPinned, color })
+    list.push({ id, title, scope: !place ? 'everywhere' : place === here ? 'here' : 'project', isPinned, color })
   }
   await update($, trash, () => gone.sort((a, b) => b.goneAt - a.goneAt).map(({ id, title }) => ({ id, title })))
   // One empty note is no note yet.
@@ -415,21 +557,21 @@ const load = async ($: EngineInterface) => {
 
 // ponytail: a note kept for one conversation or project stays in the store, unseen,
 // once that is gone; list those somewhere if anyone misses one.
-const place = async ($: EngineInterface, id: string, scope: Scope) => {
-  if (scope === 'global') await $.store.delete(only(id))
+async function place($: EngineInterface, id: string, scope: Scope) {
+  if (scope === 'everywhere') await $.store.delete(only(id))
   else if (!(await put($, only(id), scope === 'here' ? await $.session.id() : await folder($)))) return
   await update($, notes, list => list.map(n => (n.id === id ? { ...n, scope } : n)))
   $.ui.toast(t(SCOPES[scope].told))
 }
 
-const leave = async ($: EngineInterface, id: string) => {
+async function leave($: EngineInterface, id: string) {
   await update($, notes, list => list.filter(n => n.id !== id))
   const left = await read($, notes)
   if (left.length === 0) return add($)
   if ((await read($, open)) === id) await show($, left.at(-1)!.id)
 }
 
-const remove = async ($: EngineInterface, id: string) => {
+async function remove($: EngineInterface, id: string) {
   const text = await textOf($, id)
   // An empty note has nothing to lose.
   if (isUntouched(text)) {
@@ -444,7 +586,7 @@ const remove = async ($: EngineInterface, id: string) => {
 }
 
 /** For good: one note, or all in the trash. */
-const purge = async ($: EngineInterface, id: string) => {
+async function purge($: EngineInterface, id: string) {
   const ids = id === 'all' ? (await read($, trash)).map(n => n.id) : [id]
   for (const one of ids) await erase($, one)
   await update($, trash, list => list.filter(n => !ids.includes(n.id)))
@@ -454,7 +596,7 @@ const purge = async ($: EngineInterface, id: string) => {
   await leave($, id)
 }
 
-const restore = async ($: EngineInterface, id: string) => {
+async function restore($: EngineInterface, id: string) {
   if (!(await mark($, id, { goneAt: 0 }))) return
   await load($)
   const isHere = async () => (await read($, notes)).some(n => n.id === id)
@@ -468,7 +610,7 @@ const restore = async ($: EngineInterface, id: string) => {
 }
 
 /** From the chat's right-click menu, to the end of the open note. */
-const append = async ($: EngineInterface, added: string) => {
+async function append($: EngineInterface, added: string) {
   await load($)
   const id = await read($, open)
   const held = await textOf($, id)
@@ -485,23 +627,22 @@ const append = async ($: EngineInterface, added: string) => {
 
 // What reads the clipboard: the first that has text. Git's cat takes 80 ms,
 // PowerShell 500 ms.
-const POWERSHELL = ['powershell.exe', '-NoProfile', '-Command', '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);[Console]::Out.Write((Get-Clipboard -Raw))']
-const READERS: Record<string, string[][]> = {
-  windows: [['C:/Program Files/Git/usr/bin/cat.exe', '/dev/clipboard'], POWERSHELL],
-  wsl: [POWERSHELL],
-  macos: [['/usr/bin/pbpaste']],
-  linux: [['wl-paste', '--no-newline', '--type', 'text'], ['xclip', '-selection', 'clipboard', '-o']],
-}
-const clipboard = async ($: EngineInterface) => {
+// Each command in full in its call, for whoever checks what the plugin runs. Not from
+// the project's folder: a program there must not pass for one of these. The locale:
+// cat and pbpaste answer in it.
+async function clipboard($: EngineInterface) {
   let last: string | undefined
-  for (const argv of READERS[platform] ?? READERS.linux!) {
-    // Not from the project's folder: a program there must not pass for one of these.
-    // The locale: cat and pbpaste answer in it.
-    const ran = await $.process.run(argv, { cwd: '/', env: { LC_ALL: 'en_US.UTF-8' }, timeoutMs: 10_000 }).catch(() => null)
-    if (ran?.exitCode !== 0) continue
+  const isText = (ran: { exitCode: number | null; stdout: string } | null) => {
+    if (ran?.exitCode !== 0) return false
     last = clean(ran.stdout)
-    if (last && !last.includes('\ufffd')) break
+    return last !== '' && !last.includes('\ufffd')
   }
+  if (platform === 'windows' && isText(await $.process.run(['C:/Program Files/Git/usr/bin/cat.exe', '/dev/clipboard'], { cwd: '/', env: { LC_ALL: 'en_US.UTF-8' }, timeoutMs: 10_000 }).catch(() => null))) return last!
+  if (platform === 'windows' || platform === 'wsl')
+    isText(await $.process.run(['powershell.exe', '-NoProfile', '-Command', '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);[Console]::Out.Write((Get-Clipboard -Raw))'], { cwd: '/', timeoutMs: 10_000 }).catch(() => null))
+  else if (platform === 'macos') isText(await $.process.run(['/usr/bin/pbpaste'], { cwd: '/', env: { LC_ALL: 'en_US.UTF-8' }, timeoutMs: 10_000 }).catch(() => null))
+  else if (!isText(await $.process.run(['wl-paste', '--no-newline', '--type', 'text'], { cwd: '/', timeoutMs: 10_000 }).catch(() => null)))
+    isText(await $.process.run(['xclip', '-selection', 'clipboard', '-o'], { cwd: '/', timeoutMs: 10_000 }).catch(() => null))
   if (last === undefined) throw new Error('no program here reads the clipboard')
   return last
 }
@@ -518,7 +659,7 @@ let stops = 0
 // The desktop app's window forgets the panes at a Stop, while the engine still
 // has them open, and it hears of one again only when something about it changes:
 // here the rows, which only a terminal goes by.
-const showAgain = async ($: EngineInterface, isStopped: boolean) => {
+async function showAgain($: EngineInterface, isStopped: boolean) {
   const pane = (await $.ui.panes()).find(p => p.id === PANE)
   // Gone from the list: the person closed it. Focused: they are typing in it.
   if (!pane || (pane.isFocused && !isStopped)) return
@@ -535,14 +676,14 @@ const showAgain = async ($: EngineInterface, isStopped: boolean) => {
 }
 
 // A /clear or a resume puts another conversation under the open pane.
-const rejoin = async ($: EngineInterface) => {
+async function rejoin($: EngineInterface) {
   if (!(await $.ui.panes()).some(p => p.id === PANE)) return
   await load($)
   await $.state.set(opened, true, { lasts: 'transcript' })
   await sync($)
 }
 
-const showAfterStop = async ($: EngineInterface) => {
+async function showAfterStop($: EngineInterface) {
   stops += 1
   const mine = stops
   // The app may forget twice: at the click, and as it puts an unanswered
@@ -554,7 +695,7 @@ const showAfterStop = async ($: EngineInterface) => {
   }
 }
 
-const rest = ($: EngineInterface, is: boolean) => {
+function rest($: EngineInterface, is: boolean) {
   if (isResting === is) return
   isResting = is
   $.ui.invalidate('ui.render')
@@ -562,7 +703,9 @@ const rest = ($: EngineInterface, is: boolean) => {
 
 // These rows of the list leave it open.
 const isInList = (element: string) => element === 'notes' || element.startsWith('pin:')
-const unlist = ($: EngineInterface) => update($, card, is => (is === 'list' ? '' : is))
+async function unlist($: EngineInterface) {
+  await update($, card, is => (is === 'list' ? '' : is))
+}
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -707,7 +850,7 @@ export const register: Register = on => {
     const say = (what: string) => <Text size={size.text}>{what}</Text>
     const now = list.find(n => n.id === id)
     const title = now?.title ?? ''
-    const scope = SCOPES[now?.scope ?? 'global']
+    const scope = SCOPES[now?.scope ?? 'everywhere']
     const text = id ? await textOf($, id) : ''
     if (style.folder) know(id, text)
     last = { id, text }
@@ -793,7 +936,7 @@ export const register: Register = on => {
                 {say(`${title} ${isListed ? '▴' : '▾'}`)}
               </Button>
             )}
-            <Button key="scope" plain label={t(scope.label)} onPress={() => place($, id, scope.next)}>
+            <Button key="scope" plain label={t(scope.label)} onPress={() => place($, id, scope.after)}>
               <Box flexDirection="row" alignItems="center" gap="xs" height={1.6} paddingX="sm" paddingY={0} borderStyle="round" borderColor="promptBorder">
                 {'Svg' in table && <table.Svg source={scope.icon} alt="" width={16 * size.scale} height={16 * size.scale} />}
                 {say(t(scope.label))}

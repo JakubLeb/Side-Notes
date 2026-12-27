@@ -2,7 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { at, create, layout, paint, press, shortcut, tick } from './editor'
 import { NAMES, builtIn, first, foreign, homeless, isComposed, languageOf, parse, request, speak, t } from './texts'
-import { GONE, OFF, TYPING_MS, copyId, decide, digest, inside, round } from './sync'
+import { round } from './register'
+import { GONE, OFF, TYPING_MS, copyId, decide, digest, inside } from './sync'
 import type { Synced } from './sync'
 
 // English, whatever the machine speaks.
@@ -1156,7 +1157,7 @@ test('sync: picked in Options, the note is a file, a change elsewhere shows in t
   mock.store(on, { look: { lang: 'en' }, [`note:${A}`]: 'Plan\none' })
   let versions = 0
   const clock = mock.clock(on, { now: 1_798_000_000_000 })
-  mock.env(on, { USERPROFILE: 'C:\\Users\\me', OneDrive: 'C:\\Users\\me\\OneDrive' })
+  mock.env(on, { USERPROFILE: 'C:\\Users\\me' })
   const disk = new Map<string, { text: string; at: number }>()
   let isOn = true
   const norm = (p: string) => p.replace(/\\/g, '/')
@@ -1166,7 +1167,8 @@ test('sync: picked in Options, the note is a file, a change elsewhere shows in t
     return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, version: 1 } } as never
   })
   on('fs.exists', (_, e) => ({ value: norm(e.path) === HOME || [...disk.keys()].some(p => p.startsWith(`${norm(e.path)}/`)) }) as never)
-  on('fs.list', (_, e) => ({ value: [...disk].filter(([p]) => p.replace(/\/[^/]*$/, '') === norm(e.path)).map(([p, f]) => ({ name: p.replace(/.*\//, ''), kind: 'file', size: f.text.length, mtimeMs: f.at, isLink: false })) }) as never)
+  const inHome = [['OneDrive', 'dir'], ['OneDrive.txt', 'file'], ['OneDriveCloudTemp', 'dir'], ['Documents', 'dir']].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: 0, isLink: false }))
+  on('fs.list', (_, e) => (norm(e.path) === 'C:/Users/me' ? { value: inHome } : { value: [...disk].filter(([p]) => p.replace(/\/[^/]*$/, '') === norm(e.path)).map(([p, f]) => ({ name: p.replace(/.*\//, ''), kind: 'file', size: f.text.length, mtimeMs: f.at, isLink: false })) }) as never)
   on('fs.read', (_, e) => ({ value: disk.get(norm(e.path))!.text }) as never)
   on('fs.write', (_, e) => (disk.set(norm(e.path), { text: e.text, at: ++versions }), { value: undefined }) as never)
   on('fs.rename', (_, e) => {
@@ -1197,7 +1199,7 @@ test('sync: picked in Options, the note is a file, a change elsewhere shows in t
     expect(toasts.at(-1)).toBe(said)
   }
   expect(disk.size).toBe(0)
-  // The one cloud folder there is, once, though two ways lead to it.
+  // The one cloud folder there is among what is in the person's own.
   const clouds = ((await ui.findAll({ type: 'Button' })) as { props: { key?: string } }[]).filter(b => b.props.key?.startsWith('cloud:'))
   expect(clouds.length).toBe(1)
   await ui.press({ key: clouds[0]!.props.key! })
